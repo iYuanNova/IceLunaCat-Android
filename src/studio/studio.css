@@ -1194,7 +1194,7 @@ kbd {
 }
 .two-fields {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 .two-fields .field {
@@ -1458,6 +1458,12 @@ kbd {
   padding: 8px 29px 23px;
   overflow: auto;
   min-height: 410px;
+}
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .section-title {
   display: flex;
@@ -2341,6 +2347,7 @@ kbd {
 }
 .provider-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .provider-card {
@@ -2420,6 +2427,7 @@ kbd {
 }
 .provider-fields .field input:not([type='range']),
 .provider-fields .field select {
+  min-width: 0;
   background: var(--panel);
 }
 .provider-advanced {
@@ -2635,6 +2643,7 @@ kbd {
   position: static;
   margin-top: 8px;
   width: 100%;
+  min-width: 0;
 }
 .model-popover input[readonly] {
   background: transparent;
@@ -2785,8 +2794,9 @@ kbd {
     gap: 4px;
   }
   .reply-model {
+    margin-left: 0;
     font-size: 9px;
-    max-width: 48%;
+    max-width: 100%;
   }
   .reply-usage {
     font-size: 8px;

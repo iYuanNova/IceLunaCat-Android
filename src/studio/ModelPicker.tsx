@@ -109,6 +109,7 @@ export function ModelPicker({
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const openedByTouch = useRef(false)
   const resolveRef = useRef(onResolve)
   resolveRef.current = onResolve
   const listId = useId()
@@ -166,13 +167,14 @@ export function ModelPicker({
   }, [selected, config.model, imageMode, activeId, config.base, config.key, config.protocol])
   useEffect(() => {
     if (!open) return
-    if (!directory || matchMedia('(pointer: fine)').matches) searchRef.current?.focus()
+    if (!openedByTouch.current && matchMedia('(hover: hover) and (pointer: fine)').matches)
+      searchRef.current?.focus()
     const close = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) setOpen(false)
     }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
-  }, [open, !!directory])
+  }, [open])
 
   const dismiss = () => {
     setOpen(false)
@@ -244,8 +246,10 @@ export function ModelPicker({
         aria-label={imageMode ? '选择生图模型' : '选择对话模型'}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
+        onClick={(event) => {
           if (!open) {
+            const pointer = event.nativeEvent
+            openedByTouch.current = 'pointerType' in pointer && pointer.pointerType === 'touch'
             setSearch('')
             setHighlight('')
             setCustom(false)

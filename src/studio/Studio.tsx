@@ -35,7 +35,12 @@ import { resolveSearch, type SearchStage } from './search.js'
 import { isAndroidApp } from './network.js'
 import { useWorkspaceSave } from './useWorkspaceSave.js'
 import { Avatar, BrandLogo, Field, Icon, Modal } from './StudioControls.js'
-import { SettingsModal, WorldModal, type SettingsTab } from './SettingsDialogs.js'
+import {
+  SettingsModal,
+  WorldModal,
+  type SettingsTab,
+  type SummarySettings,
+} from './SettingsDialogs.js'
 import { Composer } from './Composer.js'
 import { download } from './download.js'
 import { MessageList, type Job } from './MessageList.js'
@@ -48,7 +53,7 @@ export function Studio() {
   const [storageError, setStorageError] = useState('')
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
   const [apiOnboarding, setApiOnboarding] = useState(false)
-  const [worldOpen, setWorldOpen] = useState(false)
+  const [worldTab, setWorldTab] = useState<'persona' | 'summary' | null>(null)
   const [mode, setMode] = useState<'chat' | 'image'>('chat')
   const [webSearch, setWebSearch] = useState(false)
   const [searchStage, setSearchStage] = useState<SearchStage | null>(null)
@@ -242,7 +247,7 @@ export function Studio() {
   }, [chat?.messages, job, scrollToBottom])
   useEffect(() => {
     atBottom.current = true
-    if (!worldOpen && !settingsTab) inputRef.current?.focus()
+    if (!worldTab && !settingsTab) inputRef.current?.focus()
   }, [state.active])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -496,29 +501,12 @@ export function Studio() {
       setJob(null)
     }
   }
-  async function compress() {
-    if (!chat || job) return
-    if (!chatChannel || !settings.model) {
-      notify('请先从顶部菜单为这个对话选择模型。')
-      return
-    }
-    if (!settings.key.trim()) {
-      setSettingsTab('api')
-      notify('上下文压缩需要先配置对话 API')
-      return
-    }
-    let cutoff = chat.messages.length - 4
-    while (cutoff > 0 && chat.messages[cutoff]?.role !== 'user') cutoff--
-    if (cutoff <= chat.compressedUntil) {
-      notify('暂无可压缩的较早消息；会保留最近两轮对话。')
-      return
-    }
-    const target = chat,
-      before = contextTokens(chat),
-      abort = new AbortController()
+  async function compress(target: Chat, cutoff: number, onApplied?: () => void) {
+    if (controller.current) return
+    const before = contextTokens(target)
+    const abort = new AbortController()
     controller.current = abort
     setJob({ chatId: target.id, messageId: '', kind: 'compress', started: Date.now(), size: '' })
-    setConfirm(null)
     try {
       const old = contextMessages({ ...target, messages: target.messages.slice(0, cutoff) })
       const result = await chatRequest(
@@ -541,6 +529,7 @@ export function Studio() {
         return
       }
       patchChat(target.id, (c) => ({ ...c, summary: result.content, compressedUntil: cutoff }))
+      onApplied?.()
       notify(
         `压缩完成：约 ${before.toLocaleString()} → ${after.toLocaleString()} tokens，原始聊天已保留。`
       )
@@ -551,19 +540,42 @@ export function Studio() {
       setJob(null)
     }
   }
-  const requestCompress = () => {
-    if (job) return
-    if (!chat || chat.messages.length <= 4) {
+  const requestCompress = (draft?: SummarySettings, onApplied?: () => void) => {
+    if (job || controller.current) return
+    if (!chat) {
       notify('暂无可压缩的较早消息；会保留最近两轮对话。')
+      return
+    }
+    const target = draft
+      ? {
+          ...chat,
+          summary: draft.summary,
+          compressedUntil: draft.summary.trim() ? draft.compressedUntil : 0,
+        }
+      : chat
+    let cutoff = target.messages.length - 4
+    while (cutoff > 0 && target.messages[cutoff]?.role !== 'user') cutoff--
+    if (cutoff <= target.compressedUntil) {
+      notify('暂无可压缩的较早消息；会保留最近两轮对话。')
+      return
+    }
+    if (!chatChannel || !settings.model) {
+      notify('请先从顶部菜单为这个对话选择模型。')
+      return
+    }
+    if (!settings.key.trim()) {
+      if (!draft) setSettingsTab('api')
+      notify('上下文压缩需要先配置对话 API')
       return
     }
     setConfirm({
       title: '压缩上下文',
       description:
-        '将调用当前对话 API 总结较早的消息，保留最近两轮对话。完整原始记录不会删除；此操作会消耗 API Token。',
+        '将调用当前对话 API 生成并应用摘要，保留最近两轮对话和完整原始记录。此操作会消耗 API Token。',
       button: '开始压缩',
       action: () => {
-        void compress()
+        setConfirm(null)
+        void compress(target, cutoff, onApplied)
       },
     })
   }
@@ -849,7 +861,7 @@ export function Studio() {
                   const c = newChat()
                   setState((s) => ({ ...s, chats: [c, ...s.chats], active: c.id }))
                 }
-                setWorldOpen(true)
+                setWorldTab('persona')
               }}
             >
               <Icon name="book" size={17} />
@@ -967,12 +979,12 @@ export function Studio() {
             setWebSearch(!webSearch)
           }}
           onEffortChange={changeEffort}
-          onCompress={requestCompress}
+          onCompress={() => requestCompress()}
           onStop={() => controller.current?.abort()}
           onSend={() => {
             void generate()
           }}
-          onSummary={() => setWorldOpen(true)}
+          onSummary={() => setWorldTab('summary')}
         />
       </main>
       {toast && (
@@ -1024,10 +1036,16 @@ export function Studio() {
           }}
         />
       )}
-      {worldOpen && chat && (
+      {worldTab && chat && (
         <WorldModal
+          key={chat.id}
           chat={chat}
-          onClose={() => setWorldOpen(false)}
+          initialTab={worldTab}
+          busy={!!job}
+          compressing={job?.kind === 'compress' && job.chatId === chat.id}
+          onCompress={requestCompress}
+          onStopCompress={() => controller.current?.abort()}
+          onClose={() => setWorldTab(null)}
           onSave={(updated) => {
             patchChat(updated.id, (c) => ({
               ...c,
@@ -1037,7 +1055,7 @@ export function Studio() {
               summary: updated.summary,
               compressedUntil: updated.summary.trim() ? updated.compressedUntil : 0,
             }))
-            setWorldOpen(false)
+            setWorldTab(null)
             notify('当前对话设定已保存')
           }}
         />

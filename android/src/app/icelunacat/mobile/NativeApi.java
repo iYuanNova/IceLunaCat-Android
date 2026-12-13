@@ -83,7 +83,7 @@ final class NativeApi {
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(120_000);
             connection.setRequestMethod(method);
-            connection.setRequestProperty("User-Agent", "IceLunaCat-Android/0.1.5");
+            connection.setRequestProperty("User-Agent", "IceLunaCat-Android/0.1.6");
             JSONObject headers = request.getJSONObject("headers");
             for (String name : REQUEST_HEADERS) {
                 String value = headers.optString(name);

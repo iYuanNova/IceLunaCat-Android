@@ -386,7 +386,7 @@ export function SettingsModal({
   return (
     <Modal
       title={onboarding ? '先连接你的 API' : '设置'}
-      subtitle={onboarding ? '填写地址和 API Key，再从列表中选择模型。' : '让这个空间，更像你。'}
+      subtitle={onboarding ? '填写地址和 API Key，再从列表中选择模型。' : undefined}
       wide={!onboarding}
       onClose={onClose}
     >
@@ -686,8 +686,6 @@ export function SettingsModal({
           )}
           {tab === 'profile' && (
             <>
-              <h3>每一次对话，都有你的样子</h3>
-              <p className="section-description">名字与头像会显示在聊天中，并自动保存在本机。</p>
               <Field label="你的用户名">
                 <input
                   value={form.username}
@@ -717,8 +715,6 @@ export function SettingsModal({
           )}
           {tab === 'appearance' && (
             <>
-              <h3>你的空间，你的氛围</h3>
-              <p className="section-description">从明暗主题到自定义背景，找到舒服的对话方式。</p>
               <Field label="外观">
                 <div className="theme-options">
                   {(['light', 'dark', 'system'] as const).map((v, i) => (
@@ -760,7 +756,6 @@ export function SettingsModal({
           )}
           {tab === 'data' && (
             <>
-              <h3>把记忆留在自己手里</h3>
               <p className="section-description">
                 当前保存了 {count} 个对话。记录、图片、人设与世界书均保存在此浏览器的 IndexedDB 中。
               </p>
@@ -819,7 +814,6 @@ export function SettingsModal({
         </div>
       </div>
       <footer className="modal-footer">
-        <span className="muted">保存后将在当前浏览器保留</span>
         <button className="button secondary" onClick={onClose}>
           {onboarding ? '稍后配置' : '取消'}
         </button>
@@ -832,35 +826,42 @@ export function SettingsModal({
   )
 }
 
-type WorldSettings = Pick<Chat, 'id' | 'persona' | 'userPersona' | 'world' | 'summary' | 'compressedUntil'>
+export type SummarySettings = Pick<Chat, 'summary' | 'compressedUntil'>
+type WorldSettings = Pick<Chat, 'id' | 'persona' | 'userPersona' | 'world'> & SummarySettings
+type WorldTab = 'persona' | 'world' | 'summary'
 
 export function WorldModal({
   chat,
+  initialTab,
+  busy,
+  compressing,
+  onCompress,
+  onStopCompress,
   onSave,
   onClose,
 }: {
   chat: Chat
+  initialTab: WorldTab
+  busy: boolean
+  compressing: boolean
+  onCompress: (draft: SummarySettings, onApplied: () => void) => void
+  onStopCompress: () => void
   onSave: (settings: WorldSettings) => void
   onClose: () => void
 }) {
-  const [form, setForm] = useState<WorldSettings>(() => ({
+  const [form, setForm] = useState(() => ({
     id: chat.id,
     persona: chat.persona,
     userPersona: chat.userPersona,
     world: chat.world,
-    summary: chat.summary,
-    compressedUntil: chat.compressedUntil,
   }))
-  const [tab, setTab] = useState<'persona' | 'world' | 'summary'>('persona')
+  const [summaryDraft, setSummaryDraft] = useState<SummarySettings | null>(null)
+  const { summary, compressedUntil } = summaryDraft ?? chat
+  const [tab, setTab] = useState<WorldTab>(initialTab)
   const patchWorld = (id: string, patch: Partial<Chat['world'][number]>) =>
     setForm((c) => ({ ...c, world: c.world.map((w) => (w.id === id ? { ...w, ...patch } : w)) }))
   return (
-    <Modal
-      title="对话设定"
-      subtitle="只作用于当前对话，每个故事都可以有自己的世界。"
-      wide
-      onClose={onClose}
-    >
+    <Modal title="对话设定" wide onClose={onClose}>
       <div className="world-tabs">
         {(
           [
@@ -879,18 +880,18 @@ export function WorldModal({
       <div className="world-content">
         {tab === 'persona' && (
           <>
-            <Field label="助手人设" hint="作为系统提示发送给模型，定义助手身份、语气和行为。">
+            <Field label="助手人设">
               <textarea
                 rows={7}
-                placeholder="例如：你是一位温和、严谨的旅行向导，擅长规划小众路线……"
+                placeholder="请输入人设"
                 value={form.persona}
                 onChange={(e) => setForm((c) => ({ ...c, persona: e.target.value }))}
               />
             </Field>
-            <Field label="用户人设" hint="你希望助手在这个对话中了解的身份与背景。">
+            <Field label="用户人设">
               <textarea
                 rows={5}
-                placeholder="例如：我是一名旅行摄影师，喜欢安静的自然风景……"
+                placeholder="请输入人设"
                 value={form.userPersona}
                 onChange={(e) => setForm((c) => ({ ...c, userPersona: e.target.value }))}
               />
@@ -923,12 +924,7 @@ export function WorldModal({
             {!form.world.length && (
               <div className="empty-world">
                 <Icon name="book" size={38} />
-                <h3>故事的规则，从这里开始</h3>
-                <p>
-                  添加地点、角色关系或背景知识，
-                  <br />
-                  让助手理解你构建的世界。
-                </p>
+                <p>暂无世界书条目</p>
               </div>
             )}
             {form.world.map((w, index) => (
@@ -991,27 +987,50 @@ export function WorldModal({
         )}
         {tab === 'summary' && (
           <>
-            <h3>模型正在使用的记忆摘要</h3>
             <p className="section-description">
-              压缩会总结较早的消息，并保留最近两轮对话。原始聊天始终完整保存。你也可以在这里修订摘要。
+              压缩会总结较早的消息，保留最近两轮原文和完整聊天记录。
             </p>
+            <div className="summary-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy && !compressing}
+                onClick={() => {
+                  if (compressing) onStopCompress()
+                  else onCompress({ summary, compressedUntil }, () => setSummaryDraft(null))
+                }}
+              >
+                <Icon name={compressing ? 'stop' : 'compress'} />
+                {compressing ? '停止压缩' : '手动压缩上下文'}
+              </button>
+              {compressedUntil > 0 && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={compressing}
+                  onClick={() => setSummaryDraft({ summary: '', compressedUntil: 0 })}
+                >
+                  <Icon name="refresh" />
+                  恢复完整上下文
+                </button>
+              )}
+              {compressing && (
+                <span className="muted" role="status">
+                  正在压缩…
+                </span>
+              )}
+            </div>
             <Field label="压缩摘要">
               <textarea
-                rows={12}
-                value={form.summary}
+                rows={10}
+                value={summary}
+                readOnly={compressing}
                 placeholder="暂未压缩上下文"
-                onChange={(e) => setForm((c) => ({ ...c, summary: e.target.value }))}
+                onChange={(e) => setSummaryDraft({ summary: e.target.value, compressedUntil })}
               />
             </Field>
-            <p className="notice">已从模型上下文中折叠 {form.compressedUntil} 条历史消息。</p>
-            {form.compressedUntil > 0 && (
-              <button
-                className="button secondary"
-                onClick={() => setForm((c) => ({ ...c, summary: '', compressedUntil: 0 }))}
-              >
-                <Icon name="refresh" />
-                恢复完整上下文
-              </button>
+            {compressedUntil > 0 && (
+              <p className="notice">已从模型上下文中折叠 {compressedUntil} 条历史消息。</p>
             )}
           </>
         )}
@@ -1021,7 +1040,11 @@ export function WorldModal({
         <button className="button secondary" onClick={onClose}>
           取消
         </button>
-        <button className="button primary" onClick={() => onSave(form)}>
+        <button
+          className="button primary"
+          disabled={compressing}
+          onClick={() => onSave({ ...form, summary, compressedUntil })}
+        >
           保存设定
         </button>
       </footer>
