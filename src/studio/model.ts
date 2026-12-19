@@ -83,6 +83,7 @@ export type Settings = {
   imageModelSelectionVersion?: number
   imageSize: string
   imageQuality: string
+  imageBase64: boolean
   imageStream: boolean
   username: string
   avatar: string
@@ -113,6 +114,7 @@ const imageFields = [
   'imageModel',
   'imageSize',
   'imageQuality',
+  'imageBase64',
   'imageStream',
   'imageModelSelectionVersion',
 ] as const satisfies readonly (keyof Settings)[]
@@ -163,6 +165,7 @@ export const defaults: Settings = {
   imageModelSelectionVersion: 2,
   imageSize: 'auto',
   imageQuality: 'auto',
+  imageBase64: false,
   imageStream: false,
   username: '你',
   avatar: '',
@@ -603,6 +606,7 @@ function validateSettingsFields(merged: Settings) {
     !['openai', 'anthropic'].includes(merged.protocol) ||
     (merged.networkCompat !== undefined && typeof merged.networkCompat !== 'boolean') ||
     (merged.imageNetworkCompat !== undefined && typeof merged.imageNetworkCompat !== 'boolean') ||
+    typeof merged.imageBase64 !== 'boolean' ||
     typeof merged.imageStream !== 'boolean' ||
     !['light', 'dark', 'system'].includes(merged.theme)
   )

@@ -1,4 +1,5 @@
-import { providerFetch } from './network.js'
+export { blobToDataURL } from './network.js'
+import { blobToDataURL, fetchImage, providerFetch } from './network.js'
 import { readServerSentEvents } from '../services/api/sse.js'
 import {
   estimateTokens,
@@ -6,6 +7,7 @@ import {
   readModelCache,
   writeModelCache,
   type ContextMessage,
+  type ImageAttachment,
   type Settings,
 } from './model.js'
 import { apiHost, effortParameters, normalizeModel, type ModelInfo } from './models.js'
@@ -54,7 +56,7 @@ export function wireMessages(messages: ApiMessage[], anthropic: boolean) {
 }
 export function endpoint(
   base: string,
-  path: 'chat/completions' | 'messages' | 'images/generations' | 'models'
+  path: 'chat/completions' | 'messages' | 'images/generations' | 'images/edits' | 'models'
 ) {
   const url = new URL(base.trim())
   if (
@@ -67,7 +69,7 @@ export function endpoint(
     throw new Error('API 地址须为不含密钥、查询参数的 HTTP(S) 地址。')
   const root = url.href
     .replace(/\/+$/, '')
-    .replace(/\/(chat\/completions|messages|images\/generations|models)$/, '')
+    .replace(/\/(chat\/completions|messages|images\/(?:generations|edits)|models)$/, '')
   return `${root}${/\/v\d+(?:beta)?$/.test(root) ? '' : '/v1'}/${path}`
 }
 function headers(key: string, anthropic = false): Record<string, string> {
@@ -354,27 +356,51 @@ export async function imageRequest(
   settings: Settings,
   prompt: string,
   signal: AbortSignal,
-  onPartial: (image: string) => void
+  onPartial: (image: string) => void,
+  references: ImageAttachment[] = []
 ) {
   if (!settings.imageKey.trim()) throw new Error('请先在设置 → 生图 API 中填写独立的 API Key。')
   if (!settings.imageModel.trim()) throw new Error('请先选择一个生图模型。')
-  const r = await providerFetch(
-    endpoint(settings.imageBase, 'images/generations'),
-    {
-      method: 'POST',
-      headers: headers(settings.imageKey),
-      signal,
-      body: JSON.stringify({
-        model: settings.imageModel,
-        prompt,
-        n: 1,
-        size: settings.imageSize,
-        quality: settings.imageQuality,
-        ...(settings.imageStream ? { stream: true, partial_images: 3 } : {}),
-      }),
-    },
-    settings.imageNetworkCompat
+  const params = {
+    model: settings.imageModel,
+    prompt,
+    n: 1,
+    size: settings.imageSize,
+    quality: settings.imageQuality,
+    ...(!settings.imageStream && (settings.imageBase64 || /^dall-e-[23]$/i.test(settings.imageModel))
+      ? { response_format: 'b64_json' }
+      : {}),
+    ...(settings.imageStream ? { stream: true, partial_images: 3 } : {}),
+  }
+  const url = endpoint(
+    settings.imageBase,
+    references.length ? 'images/edits' : 'images/generations'
   )
+  const init: RequestInit = { method: 'POST', signal }
+  if (references.length) {
+    const form = new FormData()
+    for (const [name, value] of Object.entries(params)) form.append(name, String(value))
+    for (const [index, reference] of references.entries()) {
+      signal.throwIfAborted()
+      const source = await fetch(reference.url, { signal })
+      const file = await source.blob()
+      const extension = file.type.split('/')[1]
+      form.append(
+        references.length === 1 ? 'image' : 'image[]',
+        file,
+        'reference-' + (index + 1) + '.' + extension
+      )
+    }
+    init.headers = { Authorization: 'Bearer ' + settings.imageKey }
+    init.body = form
+  } else {
+    init.headers = headers(settings.imageKey)
+    init.body = JSON.stringify(params)
+  }
+  const r = await providerFetch(url, init, settings.imageNetworkCompat)
+  if (references.length && [404, 405, 501].includes(r.status)) {
+    throw new Error('图生图请求失败 (' + r.status + ')，请检查生图地址和模型是否支持 /v1/images/edits。')
+  }
   await check(r)
   let image = '',
     completed = false,
@@ -406,24 +432,37 @@ export async function imageRequest(
       '没有收到完整图片。请确认接口支持 OpenAI Images API，返回 data[0].b64_json 或 url。'
     )
   if (image.startsWith('data:')) return { image, remote: false, model }
-  // Copy expiring provider URLs into IndexedDB whenever the provider permits CORS.
+  if (!/^https?:\/\//i.test(image)) throw new Error('生图接口返回的图片地址无效。')
   try {
-    const downloaded = await fetch(image, { signal, credentials: 'omit' })
-    if (!downloaded.ok) throw new Error('Image download failed')
-    const blob = await downloaded.blob()
-    if (!blob.type.startsWith('image/')) throw new Error('Not an image')
-    const data = await blobToDataURL(blob)
+    const data = await cacheImage(image, signal)
     return { image: data, remote: false, model }
   } catch (e) {
     if (signal.aborted) throw e
     return { image, remote: true, model }
   }
 }
-export function blobToDataURL(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('读取文件失败'))
-    reader.readAsDataURL(file)
-  })
+
+export async function cacheImage(address: string, signal: AbortSignal) {
+  const url = new URL(address)
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password)
+    throw new Error('无效的图片地址。')
+  const response = await fetchImage(url, signal)
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error('图片下载失败。')
+  }
+  const blob = await response.blob()
+  const head = String.fromCharCode(...new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+  const mime = head.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png'
+    : head.startsWith('\xff\xd8\xff') ? 'image/jpeg'
+    : head.startsWith('RIFF') && head.startsWith('WEBP', 8) ? 'image/webp'
+    : ''
+  if (!mime) throw new Error('需要 PNG、JPG 或 WebP 图片。')
+  const data = await blobToDataURL(blob.slice(0, blob.size, mime))
+  signal.throwIfAborted()
+  const preview = new Image()
+  preview.src = data
+  await preview.decode()
+  signal.throwIfAborted()
+  return data
 }

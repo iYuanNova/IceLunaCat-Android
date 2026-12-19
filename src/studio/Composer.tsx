@@ -87,7 +87,11 @@ export function Composer({
         <input
           ref={uploadRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          accept={
+            mode === 'image'
+              ? 'image/png,image/jpeg,image/webp'
+              : 'image/png,image/jpeg,image/webp,image/gif'
+          }
           multiple
           hidden
           onChange={(e) => {
@@ -124,7 +128,9 @@ export function Composer({
             rows={2}
             placeholder={
               mode === 'image'
-                ? '描述你脑海中的画面，让想象发生…'
+                ? draftImages.length
+                  ? '描述你想对参考图做的修改…'
+                  : '描述画面，或点 ＋ 添加参考图…'
                 : '发消息，或从一个新想法开始…'
             }
             value={draft}
@@ -172,7 +178,10 @@ export function Composer({
         )}
         <div className="composer-toolbar">
           <div className="mode-switch">
-            <button className={mode === 'chat' ? 'active' : ''} onClick={() => onModeChange('chat')}>
+            <button
+              className={mode === 'chat' ? 'active' : ''}
+              onClick={() => onModeChange('chat')}
+            >
               <Icon name="chat" size={16} />
               对话
             </button>
@@ -187,8 +196,12 @@ export function Composer({
           <div className="composer-tools">
             <button
               className="icon-button attachment-button"
-              title="上传图片（需要支持视觉的对话模型）"
-              aria-label={uploading ? '正在读取图片' : '上传图片'}
+              title={
+                mode === 'image'
+                  ? '上传参考图（需要支持图生图的模型）'
+                  : '上传图片（需要支持视觉的对话模型）'
+              }
+              aria-label={uploading ? '正在读取图片' : mode === 'image' ? '上传参考图' : '上传图片'}
               disabled={busy || uploading}
               onClick={() => uploadRef.current?.click()}
             >
@@ -214,7 +227,7 @@ export function Composer({
             ) : (
               <button
                 className="send-button"
-                disabled={uploading || (!draft.trim() && !draftImages.length)}
+                disabled={uploading || (!draft.trim() && (mode === 'image' || !draftImages.length))}
                 aria-label="发送"
                 onClick={onSend}
               >

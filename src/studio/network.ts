@@ -14,17 +14,35 @@ function androidCommand(request: object): NativeEvent {
   return JSON.parse(result) as NativeEvent
 }
 
-async function nativeFetch(url: URL, init: RequestInit): Promise<Response> {
+export function fetchImage(url: URL, signal: AbortSignal) {
+  if (isAndroidApp() && url.protocol === 'https:') return nativeFetch(url, { signal }, true)
+  return fetch(url.href, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+}
+
+async function nativeFetch(url: URL, init: RequestInit, imageDownload = false): Promise<Response> {
   const signal = init.signal
   signal?.throwIfAborted()
   const id = crypto.randomUUID()
+  const headers = new Headers(init.headers)
+  let body = init.body
+  const multipart = body instanceof FormData
+  if (multipart) {
+    // Preserve multipart boundaries and binary data across the JSON-only bridge.
+    const encoded = new Response(body)
+    headers.set('content-type', encoded.headers.get('content-type')!)
+    const data = await blobToDataURL(await encoded.blob())
+    body = data.slice(data.indexOf(',') + 1)
+    signal?.throwIfAborted()
+  }
   const start = androidCommand({
     action: 'start',
     id,
     url: url.href,
     method: init.method ?? 'GET',
-    headers: Object.fromEntries(new Headers(init.headers)),
-    body: init.body ?? null,
+    headers: Object.fromEntries(headers),
+    body: body ?? null,
+    multipart,
+    imageDownload,
   })
   if (start.type === 'error') throw new Error(start.message)
 
@@ -87,4 +105,13 @@ export async function providerFetch(address: string, init: RequestInit, compatib
   const url = new URL(address)
   if (url.protocol !== 'https:') throw new Error('网络兼容模式需要 HTTPS API 地址。')
   return nativeFetch(url, init)
+}
+
+export function blobToDataURL(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('读取文件失败'))
+    reader.readAsDataURL(file)
+  })
 }

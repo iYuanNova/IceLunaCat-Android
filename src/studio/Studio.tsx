@@ -247,7 +247,8 @@ export function Studio() {
   }, [chat?.messages, job, scrollToBottom])
   useEffect(() => {
     atBottom.current = true
-    if (!worldTab && !settingsTab) inputRef.current?.focus()
+    if (!worldTab && !settingsTab && !navigator.maxTouchPoints && matchMedia('(pointer: fine)').matches)
+      inputRef.current?.focus()
   }, [state.active])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -286,7 +287,6 @@ export function Studio() {
       setState((s) => ({ ...s, chats: [target, ...s.chats], active: target.id }))
       setWelcomeDraft('')
     }
-    setMode('chat')
     uploadBusy.current = true
     setUploading(true)
     try {
@@ -312,6 +312,21 @@ export function Studio() {
       setUploading(false)
     }
   }
+  const cacheGenerated = useCallback((chatId: string, id: string, image: string) => {
+    patchMessage(chatId, id, { image, imageRemote: false })
+  }, [])
+  const addReference = useCallback((url: string) => {
+    if (!chat?.id || uploadBusy.current) return
+    if (draftImages.length >= 8) return notify('每条消息最多上传 8 张图片。')
+    const type = url.slice('data:image/'.length, url.indexOf(';'))
+    const attachment = { id: uid(), name: '参考图.' + type, url }
+    patchChat(chat.id, (current) => ({
+      ...current,
+      draftImages: [...(current.draftImages ?? []), attachment],
+    }))
+    setMode('image')
+    notify('已添加参考图，请输入修改要求。')
+  }, [chat?.id, draftImages.length, notify])
   const startNew = () => {
     const c = newChat()
     setState((s) => ({ ...s, chats: [c, ...s.chats], active: c.id }))
@@ -332,10 +347,6 @@ export function Studio() {
           ? 'image'
           : 'chat'
         : mode
-    if (!regenerate && requestedMode === 'image' && draftImages.length) {
-      notify('已上传的图片用于视觉对话，请切换到「对话」发送，或移除图片后生成新图。')
-      return
-    }
     if (!(requestedMode === 'image' ? imageChannel : chatChannel)) {
       notify('这个对话保存的渠道已移除，请从顶部模型菜单重新选择。')
       return
@@ -381,6 +392,17 @@ export function Studio() {
       const user = c.messages[c.messages.length - 1]
       if (user?.role !== 'user') return
       text = user.content
+    }
+    const references = regenerate ? (c.messages.at(-1)?.attachments ?? []) : draftImages
+    if (targetMode === 'image' && references.length) {
+      if (!text.trim()) {
+        notify('请输入希望如何修改参考图。')
+        return
+      }
+      if (references.some((item) => !/^data:image\/(png|jpeg|webp);base64,/i.test(item.url))) {
+        notify('图生图仅支持 PNG、JPG 或 WebP 参考图。')
+        return
+      }
     }
     if (!text && !regenerate && draftImages.length) text = '请查看这些图片。'
     if (!text) return
@@ -467,7 +489,8 @@ export function Studio() {
           settings,
           [system, text].filter(Boolean).join('\n\n'),
           abort.signal,
-          (image) => queueReplyPatch({ image })
+          (image) => queueReplyPatch({ image }),
+          references
         )
         takePending()
         patchMessage(c.id, assistant.id, {
@@ -476,7 +499,6 @@ export function Studio() {
           imageRemote: result.remote,
           interrupted: false,
         })
-        if (result.remote) notify('图片已生成；服务不允许本地缓存，远程链接可能过期。')
       } else {
         const result = await chatRequest(
           settings,
@@ -932,6 +954,8 @@ export function Studio() {
                 username={settings.username}
                 assistantName={settings.assistantName}
                 onPreview={setLightbox}
+                onReference={addReference}
+                onCached={cacheGenerated}
                 onImageLoad={scrollToBottom}
                 onEdit={openMessageEditor}
                 onCopy={messageCopy}

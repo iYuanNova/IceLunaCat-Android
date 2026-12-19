@@ -672,6 +672,17 @@ export function SettingsModal({
                 </div>
                 <label className="toggle-row">
                   <div>
+                    <strong>请求 Base64 图片</strong>
+                    <small>仅当渠道支持 response_format=b64_json 时开启。流式预览不受影响。</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.imageBase64}
+                    onChange={(e) => change('imageBase64', e.target.checked)}
+                  />
+                </label>
+                <label className="toggle-row">
+                  <div>
                     <strong>流式图片预览</strong>
                     <small>仅对支持 stream / partial_images 的服务启用。</small>
                   </div>

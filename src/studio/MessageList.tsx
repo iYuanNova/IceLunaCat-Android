@@ -1,5 +1,6 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Markdown } from '../components/markdown/Markdown.js'
+import { cacheImage } from './api.js'
 import { download } from './download.js'
 import type { Message, Settings } from './model.js'
 import { searchURL, type SearchStage } from './search.js'
@@ -90,8 +91,80 @@ export type Job = {
 
 type MessageAppearance = Pick<Settings, 'avatar' | 'assistantAvatar' | 'username' | 'assistantName'>
 
+function ImageActions({ image, id, stopped, busy, onReference, onCached }: {
+  image: string
+  id: string
+  stopped: boolean
+  busy: boolean
+  onReference: (url: string) => void
+  onCached: (data: string) => void
+}) {
+  const remote = /^https?:\/\//i.test(image)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef<AbortController | null>(null)
+  const latestReference = useRef(onReference)
+  useEffect(() => { latestReference.current = onReference }, [onReference])
+  useEffect(() => () => request.current?.abort(), [])
+  async function perform(action: 'cache' | 'reference' | 'download') {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setLoading(remote)
+    setError('')
+    try {
+      const data = remote ? await cacheImage(image, controller.signal) : image
+      if (controller.signal.aborted) return
+      if (remote) onCached(data)
+      if (action === 'reference') {
+        if (!/^data:image\/(png|jpeg|webp);base64,/i.test(data)) {
+          setError('参考图需要 PNG、JPG 或 WebP 格式。')
+          return
+        }
+        latestReference.current(data)
+      }
+      if (action === 'download') {
+        const ext = data.startsWith('data:image/webp') ? 'webp' : data.startsWith('data:image/jpeg') ? 'jpg' : 'png'
+        download(data, 'icelunacat-' + id + '.' + ext)
+      }
+    } catch {
+      if (!controller.signal.aborted) setError('无法读取图片。可打开原图保存后上传。')
+    } finally {
+      request.current = null
+      setLoading(false)
+    }
+  }
+  return (
+    <>
+      <div>
+        <span>
+          <Icon name="check" size={14} />
+          {stopped ? '生成已停止 · 保留预览' : '创作完成'}
+        </span>
+        <button className="use-reference" disabled={busy || loading} onClick={() => perform('reference')}>
+          用作参考图
+        </button>
+        <button className="icon-button" aria-label="下载图片" disabled={loading} onClick={() => perform('download')}>
+          <Icon name="download" />
+        </button>
+      </div>
+      {(remote || error) && (
+        <small className="image-warning" role="status">
+          {loading ? '正在缓存图片…' : error || '图片链接可能过期'}
+          {remote && !loading && (
+            <button onClick={() => perform('cache')}>重新缓存</button>
+          )}
+          {remote && error && <a href={image} rel="noreferrer" target="_blank">打开原图</a>}
+        </small>
+      )}
+    </>
+  )
+}
+
 type MessageActions = {
   onPreview: (url: string) => void
+  onReference: (url: string) => void
+  onCached: (chatId: string, id: string, data: string) => void
   onImageLoad: () => void
   onEdit: (chatId: string, message: Message) => void
   onCopy: (text: string) => void
@@ -118,6 +191,8 @@ const MessageRow = memo(function MessageRow({
   username,
   assistantName,
   onPreview,
+  onReference,
+  onCached,
   onImageLoad,
   onEdit,
   onCopy,
@@ -186,29 +261,15 @@ const MessageRow = memo(function MessageRow({
                   }}
                 />
               </button>
-              <div>
-                <span>
-                  <Icon name="check" size={14} />
-                  {m.error ? '生成已停止 · 保留预览' : '创作完成'}
-                </span>
-                <button
-                  className="icon-button"
-                  aria-label="下载图片"
-                  onClick={() =>
-                    download(
-                      m.image!,
-                      `icelunacat-${m.id}.${m.image?.startsWith('data:image/webp') ? 'webp' : m.image?.startsWith('data:image/jpeg') ? 'jpg' : 'png'}`
-                    )
-                  }
-                >
-                  <Icon name="download" />
-                </button>
-              </div>
-              {m.imageRemote && (
-                <small className="image-warning">
-                  远程图片未能缓存，请及时下载保存。
-                </small>
-              )}
+              <ImageActions
+                key={m.id}
+                image={m.image}
+                id={m.id}
+                stopped={!!m.error}
+                busy={busy}
+                onReference={onReference}
+                onCached={(data) => onCached(chatId, m.id, data)}
+              />
             </div>
           ) : null
         ) : (
@@ -331,6 +392,8 @@ export const MessageList = memo(function MessageList({
   job,
   searchStage,
   onPreview,
+  onReference,
+  onCached,
   onImageLoad,
   onEdit,
   onCopy,
@@ -352,6 +415,8 @@ export const MessageList = memo(function MessageList({
             busy={!!job}
             searchStage={running ? searchStage : null}
             onPreview={onPreview}
+            onReference={onReference}
+            onCached={onCached}
             onImageLoad={onImageLoad}
             onEdit={onEdit}
             onCopy={onCopy}

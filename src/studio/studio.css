@@ -954,11 +954,26 @@ kbd {
   padding: 7px 14px;
   font-size: 11px;
   color: var(--secondary);
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.generated-image .use-reference {
+  margin-left: auto;
+  padding: 8px;
+  font-size: 12px;
+  color: var(--blue);
 }
 .generated-image > div > span {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+.image-warning button,
+.image-warning a {
+  display: inline-block;
+  color: var(--blue);
+  padding: 7px 8px;
+  font-size: 12px;
 }
 .image-warning {
   display: block;
